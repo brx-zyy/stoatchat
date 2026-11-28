@@ -109,7 +109,10 @@ impl AbstractServerMembers for MongoDb {
         let cursor = self
             .col::<Member>(COL)
             .find(doc! {
-                "_id.server": server_id
+                "_id.server": server_id,
+                // Timed-out kicked members are retained for timeout cleanup, but are no
+                // longer server members and must never receive server-wide notifications.
+                "pending_deletion_at": {"$exists": false}
             })
             .session(&mut session)
             .batch_size(config.pushd.mass_mention_chunk_size as u32)
