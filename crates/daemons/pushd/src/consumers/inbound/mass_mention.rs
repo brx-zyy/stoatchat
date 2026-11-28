@@ -271,20 +271,16 @@ impl Consumer for MassMessageConsumer {
 #[cfg(test)]
 mod tests {
     use super::filter_visible_mass_mention_members;
-    use lapin::{
-        options::ExchangeDeclareOptions,
-        types::FieldTable,
-        ExchangeKind,
-    };
     use revolt_database::{
-        database_test, fixture,
+        fixture,
         util::bulk_permissions::BulkDatabasePermissionQuery,
+        DatabaseInfo,
     };
 
     #[tokio::test]
     async fn everyone_notifications_only_include_members_who_can_view_channel() {
-        database_test!(|db| async move {
-            fixture!(db, "server_with_roles",
+        let db = DatabaseInfo::Reference.connect().await.unwrap();
+        fixture!(db, "server_with_roles",
                 owner user 0
                 moderator user 1
                 user user 2
@@ -305,8 +301,7 @@ mod tests {
             assert_eq!(visibility.get(&user.id), Some(&false));
 
             let userids: Vec<String> = members.iter().map(|member| member.id.user.clone()).collect();
-            let recipients = filter_visible_mass_mention_members(&userids, &visibility);
-            assert_eq!(recipients, vec![moderator.id]);
-        });
+        let recipients = filter_visible_mass_mention_members(&userids, &visibility);
+        assert_eq!(recipients, vec![moderator.id]);
     }
 }
