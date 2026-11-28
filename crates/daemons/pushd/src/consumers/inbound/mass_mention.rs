@@ -15,6 +15,18 @@ use revolt_database::{
 use revolt_models::v0::{MessageFlags, PushNotification};
 use revolt_result::ToRevoltError;
 
+/// Keep @everyone push recipients within the channel's visibility boundary.
+fn filter_visible_mass_mention_members(
+    userids: &[String],
+    visibility: &HashMap<String, bool>,
+) -> Vec<String> {
+    userids
+        .iter()
+        .filter(|id| visibility.get(*id).copied().unwrap_or(false))
+        .cloned()
+        .collect()
+}
+
 #[derive(Clone)]
 #[allow(unused)]
 pub struct MassMessageConsumer {
@@ -153,17 +165,30 @@ impl Consumer for MassMessageConsumer {
 
                         debug!("Userids in chunk: {:?}", userids);
 
+                        // @everyone is defined as reaching users who can view this channel.
+                        // Apply the same channel permission check used by role mentions before
+                        // mutating unread state or selecting push-notification recipients.
+                        let mut permission_query = query.clone().members(&chunk);
+                        let visibility = permission_query.members_can_see_channel().await;
+                        let viewing_userids =
+                            filter_visible_mass_mention_members(&userids, &visibility);
+
                         if let Err(err) = self
                             .db
-                            .add_mention_to_many_unreads(push.channel.id(), &userids, &ack_chnl)
+                            .add_mention_to_many_unreads(
+                                push.channel.id(),
+                                &viewing_userids,
+                                &ack_chnl,
+                            )
                             .await
                         {
                             revolt_config::capture_error(&err);
                         }
 
-                        // ignore anyone in this list
-                        let online_users = revolt_presence::filter_online(&userids).await;
-                        let target_users: Vec<String> = userids
+                        // Ignore anyone online or already explicitly mentioned.
+                        let online_users =
+                            revolt_presence::filter_online(&viewing_userids).await;
+                        let target_users: Vec<String> = viewing_userids
                             .iter()
                             .filter(|id| {
                                 !online_users.contains(*id) && !existing_mentions.contains(*id)
@@ -239,5 +264,49 @@ impl Consumer for MassMessageConsumer {
         }
 
         Ok(())
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::filter_visible_mass_mention_members;
+    use lapin::{
+        options::ExchangeDeclareOptions,
+        types::FieldTable,
+        ExchangeKind,
+    };
+    use revolt_database::{
+        database_test, fixture,
+        util::bulk_permissions::BulkDatabasePermissionQuery,
+    };
+
+    #[tokio::test]
+    async fn everyone_notifications_only_include_members_who_can_view_channel() {
+        database_test!(|db| async move {
+            fixture!(db, "server_with_roles",
+                owner user 0
+                moderator user 1
+                user user 2
+                channel channel 3
+                server server 4);
+
+            let members = vec![
+                db.fetch_member(&server.id, &moderator.id).await.unwrap(),
+                db.fetch_member(&server.id, &user.id).await.unwrap(),
+            ];
+            let mut query = BulkDatabasePermissionQuery::from_server_id(&db, &server.id)
+                .await
+                .from_channel_id(channel.id().to_string())
+                .await;
+            let visibility = query.members(&members).members_can_see_channel().await;
+
+            assert_eq!(visibility.get(&moderator.id), Some(&true));
+            assert_eq!(visibility.get(&user.id), Some(&false));
+
+            let userids: Vec<String> = members.iter().map(|member| member.id.user.clone()).collect();
+            let recipients = filter_visible_mass_mention_members(&userids, &visibility);
+            assert_eq!(recipients, vec![moderator.id]);
+        });
     }
 }
