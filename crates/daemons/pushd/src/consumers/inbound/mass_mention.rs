@@ -272,35 +272,36 @@ impl Consumer for MassMessageConsumer {
 mod tests {
     use super::filter_visible_mass_mention_members;
     use revolt_database::{
-        fixture,
-        util::bulk_permissions::BulkDatabasePermissionQuery,
-        DatabaseInfo,
+        fixture, util::bulk_permissions::BulkDatabasePermissionQuery, DatabaseInfo,
     };
 
     #[tokio::test]
     async fn everyone_notifications_only_include_members_who_can_view_channel() {
         let db = DatabaseInfo::Reference.connect().await.unwrap();
-        fixture!(db, "server_with_roles",
-                owner user 0
-                moderator user 1
-                user user 2
-                channel channel 3
-                server server 4);
+        fixture!(
+            db,
+            "server_with_roles",
+            owner user 0
+            moderator user 1
+            user user 2
+            channel channel 3
+            server server 4
+        );
 
-            let members = vec![
-                db.fetch_member(&server.id, &moderator.id).await.unwrap(),
-                db.fetch_member(&server.id, &user.id).await.unwrap(),
-            ];
-            let mut query = BulkDatabasePermissionQuery::from_server_id(&db, &server.id)
-                .await
-                .from_channel_id(channel.id().to_string())
-                .await;
-            let visibility = query.members(&members).members_can_see_channel().await;
+        let members = vec![
+            db.fetch_member(&server.id, &moderator.id).await.unwrap(),
+            db.fetch_member(&server.id, &user.id).await.unwrap(),
+        ];
+        let mut query = BulkDatabasePermissionQuery::from_server_id(&db, &server.id)
+            .await
+            .from_channel_id(channel.id().to_string())
+            .await;
+        let visibility = query.members(&members).members_can_see_channel().await;
 
-            assert_eq!(visibility.get(&moderator.id), Some(&true));
-            assert_eq!(visibility.get(&user.id), Some(&false));
+        assert_eq!(visibility.get(&moderator.id), Some(&true));
+        assert_eq!(visibility.get(&user.id), Some(&false));
 
-            let userids: Vec<String> = members.iter().map(|member| member.id.user.clone()).collect();
+        let userids: Vec<String> = members.iter().map(|member| member.id.user.clone()).collect();
         let recipients = filter_visible_mass_mention_members(&userids, &visibility);
         assert_eq!(recipients, vec![moderator.id]);
     }
