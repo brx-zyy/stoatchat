@@ -26,6 +26,7 @@ jobs:
     env:
       TEST_DB: REFERENCE
       RUST_BACKTRACE: 1
+      RUSTFLAGS: --cap-lints allow
     steps:
       - name: Checkout
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
